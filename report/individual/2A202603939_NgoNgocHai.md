@@ -6,21 +6,21 @@ Fork: https://github.com/NgoHai0804/K5-L3B-Track3-Day24-NgoNgocHai-2A202603939-M
 
 Commit dự đoán: `6b9e8a2`.
 
-Hệ thống gọi MCP 418 lần khi không lỗi (`fault=0`: `requests=418`, `server_calls=418`).
+Hệ thống gọi MCP 424 lần khi không lỗi (`fault=0`: `requests=424`, `server_calls=424`).
 `ResilientGateway` retry tối đa 3 lần cho mỗi lời gọi, có backoff.
 
 | Điều kiện | Dự đoán `retries` | Dự đoán `fallback_cases` | Vì sao |
 |---|---|---|---|
 | `fault=0` | 0 | 0 | Không tiêm lỗi nên không lời gọi nào thất bại. |
-| `fault=0.05` | ~20 | 0 | 5% lời gọi lỗi tạm thời; retry che được. Case chỉ fallback khi cùng lời gọi lỗi cả 3 lần: 0,05³ = 0,0125% → kỳ vọng 418 × 0,0125% ≈ 0,05 case. |
-| `fault=0.2` | ~100 | ~3 | 20% lời gọi lỗi. Fallback khi lỗi cả 3 lần: 0,2³ = 0,8% → kỳ vọng 418 × 0,8% ≈ 3,3 case. Số retry kỳ vọng ≈ 418 × (0,2 + 0,2²) ≈ 100. |
+| `fault=0.05` | ~21 | 0 | 5% lời gọi lỗi tạm thời; retry che được. Case chỉ fallback khi cùng lời gọi lỗi cả 3 lần: 0,05³ = 0,0125% → kỳ vọng 424 × 0,0125% ≈ 0,05 case. |
+| `fault=0.2` | ~102 | ~3 | 20% lời gọi lỗi. Fallback khi lỗi cả 3 lần: 0,2³ = 0,8% → kỳ vọng 424 × 0,8% ≈ 3,4 case. Số retry kỳ vọng ≈ 424 × (0,2 + 0,2²) ≈ 102. |
 
 Sau khi chạy: dự đoán nào sai, sai vì cơ chế gì?
 
-- `fault=0` và `fault=0.05`: đúng (0 fallback). Ở `fault=0.05` retry thực tế là 34, cao hơn kỳ vọng
-  ~20 do 5% là xác suất ngẫu nhiên trên ~450 lời gọi (kỳ vọng ~22), dao động này bình thường.
-- `fault=0.2`: retry 106 khớp kỳ vọng ~100, nhưng fallback chỉ 1 (dự đoán ~3). Đúng cơ chế (fallback
-  chỉ xảy ra khi cùng lời gọi lỗi 3 lần liên tiếp = 0,8%); con số 1 so với 3 là ngẫu nhiên của 416 case.
+- `fault=0` và `fault=0.05`: đúng (0 fallback). Ở `fault=0.05` retry thực tế là 24, xấp xỉ kỳ vọng
+  ~21 (5% là xác suất ngẫu nhiên trên ~450 lời gọi).
+- `fault=0.2`: retry 119 so với kỳ vọng ~102, fallback 2 so với kỳ vọng ~3,4. Đúng cơ chế (fallback
+  chỉ xảy ra khi cùng lời gọi lỗi 3 lần liên tiếp = 0,8%); chênh lệch là ngẫu nhiên của ~420 case.
 
 ## 1. Thí nghiệm độ bền
 
@@ -29,23 +29,24 @@ Số lấy từ `results/runs.csv` (cột `note`, `requests`, `server_calls`, `r
 
 | `note` | `workflow_sha` | `requests` | `server_calls` | `retries` | `failures` | `fallback_cases` |
 |---|---|---|---|---|---|---|
-| `fault=0` | `f200eb8488f0` | 418 | 418 | 0 | 0 | 0 |
-| `fault=0.05` | `f200eb8488f0` | 418 | 452 | 34 | 0 | 0 |
-| `fault=0.2` | `f200eb8488f0` | 416 | 522 | 106 | 1 | 1 |
+| `fault=0` | `802177f24ba0` | 424 | 424 | 0 | 0 | 0 |
+| `fault=0.05` | `802177f24ba0` | 424 | 448 | 24 | 0 | 0 |
+| `fault=0.2` | `802177f24ba0` | 419 | 538 | 119 | 2 | 2 |
 
 Giải thích bằng số (nêu metric và điều kiện cho mọi so sánh):
 
-- Ở `fault=0.05` (418 request), retry che hết: 34 retry, 0 fallback, tức tỉ lệ case fallback = 0%.
-  Ở `fault=0.2` (416 request), vẫn che gần hết: 106 retry nhưng chỉ 1 fallback = 0,24% số case. Vậy
+- Ở `fault=0.05` (424 request), retry che hết: 24 retry, 0 fallback, tức tỉ lệ case fallback = 0%.
+  Ở `fault=0.2` (419 request), vẫn che gần hết: 119 retry nhưng chỉ 2 fallback = 0,48% số case. Vậy
   retry che được lỗi tới khoảng `fault=0.2`; fallback chỉ xuất hiện khi cùng một lời gọi lỗi 3 lần
   liên tiếp.
-- `server_calls` lớn hơn `requests` đúng bằng số retry: 452 − 418 = 34 (`fault=0.05`) và
-  522 − 416 = 106 (`fault=0.2`). Mỗi retry là một lời gọi thật gửi lại tới server, nên
+- `server_calls` lớn hơn `requests` đúng bằng số retry: 448 − 424 = 24 (`fault=0.05`) và
+  538 − 419 = 119 (`fault=0.2`). Mỗi retry là một lời gọi thật gửi lại tới server, nên
   `server_calls = requests + retries`.
-- Case fallback ở `fault=0.2`: `L3A_MOCK_055` (lẽ ra là `valid_split_payment`). `get_shipment` lỗi
-  503 ba lần liên tiếp nên `ResilientGateway` raise `GatewayError(transient)`, CLI ghi
-  `insufficient_evidence` cho case. Hệ quả: case mất kết luận nghiệp vụ (đáng ra `no_action`, hoàn 0)
-  và thành `needs_investigation`, confidence thấp, chỉ trích được phần evidence đã nhận.
+- Case fallback ở `fault=0.2`: `L3A_MOCK_018` và `L3A_MOCK_054`. Lời gọi `get_order` lỗi 503 ba lần
+  liên tiếp nên `ResilientGateway` raise `GatewayError(transient)`, CLI ghi `insufficient_evidence`
+  cho hai case. Hệ quả: hai case mất kết luận nghiệp vụ (đáng ra `canceled_order_paid` và
+  `unavailable_order_paid`, đều hoàn tiền) và thành `needs_investigation`, confidence thấp, chỉ trích
+  được phần evidence đã nhận.
 
 ## 2. Naive so với resilient (`day24 simulate`)
 

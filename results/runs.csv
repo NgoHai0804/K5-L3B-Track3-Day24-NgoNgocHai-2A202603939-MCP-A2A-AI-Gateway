@@ -5,3 +5,7 @@ at,note,solver,workflow_sha,cases,requests,server_calls,cache_hits,retries,failu
 2026-12-10T04:43:03Z,fault=0.05,workflow.solve_case,f200eb8488f0,100,418,452,0,34,0,0
 2026-12-10T04:45:38Z,fault=0.2,workflow.solve_case,f200eb8488f0,100,416,522,0,106,1,1
 2026-12-10T04:48:51Z,final,workflow.solve_case,f200eb8488f0,100,418,418,0,0,0,0
+2026-12-10T05:06:39Z,fault=0,workflow.solve_case,802177f24ba0,100,424,424,0,0,0,0
+2026-12-10T05:08:22Z,fault=0.05,workflow.solve_case,802177f24ba0,100,424,448,0,24,0,0
+2026-12-10T05:11:07Z,fault=0.2,workflow.solve_case,802177f24ba0,100,419,538,0,119,2,2
+2026-12-10T05:12:51Z,final,workflow.solve_case,802177f24ba0,100,424,424,0,0,0,0

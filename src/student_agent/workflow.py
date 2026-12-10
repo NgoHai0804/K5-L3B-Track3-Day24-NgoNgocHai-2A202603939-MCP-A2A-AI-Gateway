@@ -12,56 +12,47 @@ _ISSUE_META: dict[str, dict[str, Any]] = {
     "canceled_order_paid": {
         "cause": "CANCELED_ORDER_PAID", "party": ("platform", None),
         "actions": ["REFUND_CUSTOMER"], "status": "action_required", "confidence": 0.9,
-        "policy": "refund",
     },
     "unavailable_order_paid": {
         "cause": "UNAVAILABLE_ORDER_PAID", "party": ("seller", None),
         "actions": ["REFUND_CUSTOMER"], "status": "action_required", "confidence": 0.9,
-        "policy": "refund",
     },
     "late_delivery_seller": {
         "cause": "LATE_DELIVERY_SELLER", "party": ("seller", None),
         "actions": ["REFUND_FREIGHT"], "status": "action_required", "confidence": 0.85,
-        "policy": "late_delivery",
     },
     "late_delivery_logistics": {
         "cause": "LATE_DELIVERY_LOGISTICS", "party": ("logistics_provider", None),
         "actions": ["REFUND_FREIGHT"], "status": "action_required", "confidence": 0.85,
-        "policy": "late_delivery",
     },
     "duplicate_charge": {
         "cause": "DUPLICATE_CAPTURE", "party": ("payment_provider", None),
         "actions": ["REFUND_DUPLICATE_CAPTURE"], "status": "action_required", "confidence": 0.95,
-        "policy": "payments",
     },
     "payment_mismatch": {
         "cause": "PAYMENT_MISMATCH", "party": ("platform", None),
         "actions": ["REFUND_OVERCHARGE"], "status": "action_required", "confidence": 0.95,
-        "policy": "payments",
     },
     "valid_split_payment": {
         "cause": "VALID_SPLIT_PAYMENT", "party": ("unknown", None),
-        "actions": ["NO_ACTION"], "status": "no_action", "confidence": 0.95, "policy": "payments",
+        "actions": ["NO_ACTION"], "status": "no_action", "confidence": 0.95,
     },
     "refund_pending": {
         "cause": "REFUND_PENDING", "party": ("platform", None),
         "actions": ["INFORM_CUSTOMER_EXPECTED_DATE"], "status": "no_action", "confidence": 0.85,
-        "policy": "refund_sla",
     },
     "refund_failed": {
         "cause": "REFUND_FAILED", "party": ("payment_provider", None),
         "actions": ["REISSUE_REFUND"], "status": "action_required", "confidence": 0.9,
-        "policy": "refund_sla",
     },
     "unsupported_claim": {
         "cause": "UNSUPPORTED_CLAIM", "party": ("customer", None),
         "actions": ["NO_ACTION"], "status": "no_action", "confidence": 0.8,
-        "policy": "late_delivery",
     },
     "insufficient_evidence": {
         "cause": "INSUFFICIENT_EVIDENCE", "party": ("unknown", None),
         "actions": ["ESCALATE_TO_MANUAL_REVIEW"], "status": "needs_investigation",
-        "confidence": 0.2, "policy": None,
+        "confidence": 0.2,
     },
 }
 
@@ -70,9 +61,6 @@ _REFUND_REASON = {
     "unavailable_order_paid": "UNAVAILABLE_ORDER_PAID",
     "late_delivery_seller": "LATE_DELIVERY_FREIGHT",
     "late_delivery_logistics": "LATE_DELIVERY_FREIGHT",
-    "duplicate_charge": "DUPLICATE_CAPTURE",
-    "payment_mismatch": "PAYMENT_OVERCHARGE",
-    "refund_failed": "FAILED_REFUND_REISSUE",
 }
 
 
@@ -185,16 +173,14 @@ async def solve_case(
 
     if status in ("canceled", "unavailable"):
         return await _solve_paid_but_not_fulfilled(
-            cid, order_id, status, call, assign, consumed, handoff, decided,
-            emit_output, trace, refs)
+            order_id, status, call, assign, handoff, decided, emit_output, refs)
 
     return await _solve_delivered(
-        cid, order_id, order, call, assign, consumed, handoff, decided,
-        emit_output, trace, refs)
+        order_id, order, call, assign, handoff, decided, emit_output, refs)
 
 
-async def _solve_paid_but_not_fulfilled(cid, order_id, status, call, assign, consumed,
-                                        handoff, decided, emit_output, trace, refs):
+async def _solve_paid_but_not_fulfilled(order_id, status, call, assign,
+                                        handoff, decided, emit_output, refs):
     assign("payment-agent", "CHECK_PAYMENTS")
     payments = (await call("payment-agent", "get_payments", order_id=order_id)).get("payments", [])
     handoff("payment-agent", "PAYMENTS_CHECKED")
@@ -234,8 +220,8 @@ async def _solve_paid_but_not_fulfilled(cid, order_id, status, call, assign, con
                        entities=entities, conflict=conflict)
 
 
-async def _solve_delivered(cid, order_id, order, call, assign, consumed, handoff, decided,
-                           emit_output, trace, refs):
+async def _solve_delivered(order_id, order, call, assign, handoff, decided,
+                           emit_output, refs):
     assign("order-agent", "LOOKUP_ITEMS")
     items = (await call("order-agent", "get_order_items", order_id=order_id)).get("items", [])
     handoff("order-agent", "ITEMS_FOUND")
@@ -257,11 +243,15 @@ async def _solve_delivered(cid, order_id, order, call, assign, consumed, handoff
     order_delivered = order.get("order_delivered_customer_date")
     shipment_delivered = shipment.get("delivered_at")
     if order_delivered and shipment_delivered and order_delivered != shipment_delivered:
+        assign("policy-agent", "POLICY_DATA_SOURCES")
+        policy = await call("policy-agent", "get_policy", topic="data_sources")
+        policy_text = " ".join(str(value) for value in policy.values()).lower()
+        carrier_wins = "carrier" in policy_text or "shipment" in policy_text
         conflict.append({
             "field": "delivered_at",
             "sources": ["order", "shipment"],
-            "selected_source": "shipment",
-            "resolution_code": "CARRIER_AUTHORITATIVE",
+            "selected_source": "shipment" if carrier_wins else "order",
+            "resolution_code": "CARRIER_AUTHORITATIVE" if carrier_wins else "ORDER_AUTHORITATIVE",
         })
 
     entities = {
@@ -275,16 +265,13 @@ async def _solve_delivered(cid, order_id, order, call, assign, consumed, handoff
         await call("policy-agent", "get_policy", topic="late_delivery")
         decided("policy-agent", "LATE_DELIVERY_FREIGHT_REFUND", {"evidence_ref": refs[-1]})
         handed = _parse_dt(shipment.get("handed_to_carrier_at"))
-        limit_dt = max((_parse_dt(i.get("shipping_limit_date")) for i in items
-                        if _parse_dt(i.get("shipping_limit_date"))), default=None)
+        limits = [(_parse_dt(i.get("shipping_limit_date")), i["seller_id"]) for i in items]
+        limits = [(dt, sid) for dt, sid in limits if dt]
+        limit_dt = max((dt for dt, _ in limits), default=None)
         seller_wins = bool(handed and limit_dt and handed > limit_dt)
         seller_id = None
-        if seller_wins and items:
-            latest = max(
-                items,
-                key=lambda i: _parse_dt(i.get("shipping_limit_date")) or datetime.min,
-            )
-            seller_id = latest["seller_id"]
+        if seller_wins and limits:
+            seller_id = max(limits, key=lambda pair: pair[0])[1]
             assign("order-agent", "LOOKUP_SELLER")
             await call("order-agent", "get_seller", seller_id=seller_id)
             handoff("order-agent", "SELLER_FOUND")
@@ -321,7 +308,7 @@ async def _solve_delivered(cid, order_id, order, call, assign, consumed, handoff
         return emit_output("duplicate_charge", refund_brl=duplicate_amount, refund_lines=lines,
                            entities=entities, conflict=conflict)
 
-    if pay_sum > _money(total + 0.01):
+    if pay_sum > total:
         assign("policy-agent", "POLICY_PAYMENTS")
         await call("policy-agent", "get_policy", topic="payments")
         decided("policy-agent", "OVERCHARGE_REFUND", {"evidence_ref": refs[-1]})
