@@ -128,4 +128,20 @@ AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người �
 
 ## 6. Bonus (nếu làm)
 
-Không làm bonus (MCP Apps, AG-UI) trong bài này.
+Cả hai bài nâng cao đều làm, code trong `advanced/`, hướng dẫn chạy ở `advanced/README.md`.
+
+- **Bài 1 · MCP Apps — `case-review`** (`advanced/mcp_apps/case_review.py`): MCP server chỉ đọc
+  `outputs/` và `traces/`. Tool `review_case` gắn UI `ui://case-review/review.html`
+  (MIME `text/html;profile=mcp-app`); `flag_case` có `visibility=["app"]`, idempotent, ghi
+  `review/flags.jsonl`; `list_cases` / `list_flagged` cho model.
+  Test in-process: `python -m pytest advanced -q` → 5 test (metadata UI, MIME, phát hiện orphan ref,
+  chặn `../secrets`, idempotent). Ảnh UI: `advanced/screenshots/mcp-apps-review.png`.
+- **Bài 2 · AG-UI** (`advanced/ag_ui/app.py`): web app timeline + chat, stream SSE; `ObservingGateway`
+  phát `TOOL_CALL_*`, `ObservingTrace` phát `STEP_*` và `STATE_DELTA`, output cuối thành
+  `replace /output`. Test: 4 test (thứ tự event, dựng lại state từ snapshot + delta, chat từ output,
+  lỗi → `RUN_ERROR`). Ảnh: `advanced/screenshots/agui-timeline.png`, `advanced/screenshots/agui-chat.png`.
+  Demo chạy với `day24 mock-server --fault-rate 0.05`; retry nằm trong `ResilientGateway` nên vẫn
+  hoàn tất.
+
+Chạy: `python -m pip install -e ".[dev,advanced]"`, rồi `python -m pytest advanced -q` (9 test) và
+lần lượt `python -m advanced.mcp_apps.case_review` / `python -m advanced.ag_ui.app`.

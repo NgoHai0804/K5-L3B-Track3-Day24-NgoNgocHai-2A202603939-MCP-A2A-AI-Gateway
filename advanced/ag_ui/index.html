@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>AG-UI · Day 24 investigation</title>
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 0; display: flex; height: 100vh; }
+  #left { width: 55%; border-right: 1px solid #d0d5dd; display: flex; flex-direction: column; }
+  #right { flex: 1; display: flex; flex-direction: column; }
+  header { padding: 8px; border-bottom: 1px solid #d0d5dd; background: #f9fafb; }
+  #timeline { flex: 1; overflow: auto; padding: 8px; }
+  .ev { border-left: 3px solid #2e548a; padding: 2px 8px; margin-bottom: 4px; }
+  .ev.tool { border-color: #c99a06; }
+  .ev.step { border-color: #067647; }
+  .ev.text { border-color: #7a5af8; }
+  .label { font-weight: 600; }
+  #chatlog { flex: 1; overflow: auto; padding: 8px; }
+  .msg { margin: 4px 0; }
+  .me { color: #2e548a; }
+  .bot { color: #067647; }
+  #composer { display: flex; gap: 6px; padding: 8px; border-top: 1px solid #d0d5dd; }
+  input, button { font: inherit; padding: 5px 7px; }
+  button { cursor: pointer; }
+</style>
+</head>
+<body>
+  <div id="left">
+    <header>
+      Case
+      <input id="caseId" value="L3A_MOCK_001" size="16">
+      <button id="run">Điều tra</button>
+      <span id="status" class="label">idle</span>
+    </header>
+    <div id="timeline"></div>
+  </div>
+  <div id="right">
+    <header class="label">Chat (chỉ từ output đã có)</header>
+    <div id="chatlog"></div>
+    <div id="composer"><input id="q" placeholder="hoàn bao nhiêu?" style="flex:1"><button id="ask">Hỏi</button></div>
+  </div>
+<script>
+(() => {
+  const el = (id) => document.getElementById(id);
+  let state = {}, threadId = null;
+  const line = (cls, label, detail) => {
+    const d = document.createElement("div");
+    d.className = "ev " + cls;
+    const b = document.createElement("span"); b.className = "label"; b.textContent = label + " ";
+    const s = document.createElement("span"); s.textContent = detail || "";
+    d.append(b, s); el("timeline").appendChild(d); el("timeline").scrollTop = 1e9;
+  };
+  const chat = (who, text) => {
+    const d = document.createElement("div");
+    d.className = "msg " + who; d.textContent = who + ": " + text;
+    el("chatlog").appendChild(d); el("chatlog").scrollTop = 1e9;
+  };
+  function applyPatch(p) {
+    const parts = p.path.split("/").slice(1);
+    const key = parts.pop();
+    let node = state;
+    for (const part of parts) { if (node[part] == null) node[part] = {}; node = node[part]; }
+    if (key === "-") { node.push(p.value); return; }
+    if (p.op === "add" && Array.isArray(node[key])) node[key].push(p.value);
+    else node[key] = p.value;
+  }
+  async function run() {
+    el("timeline").textContent = ""; state = {};
+    threadId = "thread_" + Math.random().toString(16).slice(2, 8);
+    const caseId = el("caseId").value;
+    el("status").textContent = "running";
+    const res = await fetch("/run", { method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({ case_id: caseId, threadId }) });
+    const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split("\\n\\n"); buffer = frames.pop();
+      for (const frame of frames) {
+        const dataLine = frame.split("\\n").find((l) => l.startsWith("data:"));
+        if (!dataLine) continue;
+        const e = JSON.parse(dataLine.slice(5));
+        if (e.type === "STATE_SNAPSHOT") state = JSON.parse(JSON.stringify(e.snapshot));
+        else if (e.type === "STATE_DELTA") { for (const p of e.delta) applyPatch(p); }
+        else if (e.type === "STEP_STARTED") line("step", e.stepName, "started");
+        else if (e.type === "STEP_FINISHED") line("step", e.stepName, "finished");
+        else if (e.type === "TOOL_CALL_START") line("tool", e.toolCallName, e.toolCallId);
+        else if (e.type === "TOOL_CALL_RESULT") line("tool", "result", e.content);
+        else if (e.type === "TEXT_MESSAGE_CONTENT") line("text", "assistant", e.delta);
+        else if (e.type === "RUN_FINISHED") el("status").textContent = "done";
+        else if (e.type === "RUN_ERROR") { el("status").textContent = "error"; line("text", "error", e.message); }
+      }
+    }
+  }
+  async function ask() {
+    const q = el("q").value; if (!q) return; chat("me", q); el("q").value = "";
+    const res = await fetch("/chat", { method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({ threadId, message: q }) });
+    const j = await res.json(); chat("bot", j.reply);
+  }
+  el("run").addEventListener("click", run);
+  el("ask").addEventListener("click", ask);
+  el("q").addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+})();
+</script>
+</body>
+</html>

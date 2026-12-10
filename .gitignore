@@ -28,6 +28,7 @@ outputs/*
 !outputs/.gitkeep
 traces/*
 !traces/.gitkeep
+review/
 dist/*
 !dist/.gitkeep
 *.zip

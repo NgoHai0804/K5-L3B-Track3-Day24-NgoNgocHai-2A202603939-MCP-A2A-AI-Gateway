@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>MCP Apps host preview · case-review</title>
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 0; background: #f2f4f7; }
+  .bar { padding: 6px 10px; background: #1a3355; color: #fff; }
+  iframe { width: 100%; height: 620px; border: 0; background: #fff; }
+</style>
+</head>
+<body>
+  <div class="bar">MCP Apps host preview · server <code>case-review</code> · tool <code>review_case</code></div>
+  <iframe id="view" src="review.html" sandbox="allow-scripts"></iframe>
+<script>
+  // Minimal MCP Apps host: hand the iframe a tool-result for one real case so the UI renders.
+  const SAMPLE = {
+    case_id: "L3A_MOCK_007",
+    assessment: { primary_issue: "insufficient_evidence", case_status: "needs_investigation", confidence: 0.2 },
+    financial_resolution: { currency: "BRL", recommended_refund_brl: 0, refund_lines: [] },
+    responsible_parties: [{ party_type: "unknown", party_id: null }],
+    data_conflicts: [],
+    timeline: [
+      { actor: "coordinator", event_type: "case_received", decision_code: null, occurred_at: "2018-07-21T10:32:58Z" },
+      { actor: "coordinator", event_type: "task_assigned", decision_code: "LOOKUP_ORDER", occurred_at: "2018-07-21T10:32:58Z" },
+      { actor: "order-agent", event_type: "tool_result_consumed", decision_code: null, occurred_at: "2018-07-21T10:32:58Z" },
+      { actor: "order-agent", event_type: "handoff", decision_code: "ORDER_NOT_FOUND", occurred_at: "2018-07-21T10:32:58Z" },
+      { actor: "verifier", event_type: "verification_completed", decision_code: "PASS", occurred_at: "2018-07-21T10:32:58Z" },
+      { actor: "coordinator", event_type: "case_finalized", decision_code: null, occurred_at: "2018-07-21T10:32:58Z" }
+    ],
+    evidence_refs: [
+      { evidence_ref: "ev_MOCK_exampleConsumedRef0001", consumed_by: "order-agent" },
+      { evidence_ref: "ev_MOCK_orphanRefNotConsumed0001", consumed_by: null }
+    ],
+    orphan_evidence_refs: ["ev_MOCK_orphanRefNotConsumed0001"]
+  };
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data || {};
+    const view = document.getElementById("view");
+    if (view.contentWindow !== event.source) return;
+    if (msg.method === "ui/initialize") {
+      view.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2026-01-26" } }, "*");
+    } else if (msg.method === "ui/notifications/initialized") {
+      view.contentWindow.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: { case_id: SAMPLE.case_id } }
+      }, "*");
+      view.contentWindow.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-result",
+        params: { structuredContent: SAMPLE }
+      }, "*");
+    }
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Case review</title>
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 0; padding: 12px; color: #1a1a1a; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  section { border: 1px solid #d0d5dd; border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #667085; margin: 0 0 6px; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 2px 4px; vertical-align: top; border-bottom: 1px solid #eef0f3; }
+  .pill { display: inline-block; padding: 1px 6px; border-radius: 10px; background: #eef4ff; color: #2e548a; }
+  .orphan { color: #b42318; font-weight: 600; }
+  .ok { color: #067647; }
+  #flag-row { display: flex; gap: 6px; align-items: center; }
+  input, button { font: inherit; padding: 4px 6px; }
+  button { cursor: pointer; }
+  .muted { color: #667085; }
+</style>
+</head>
+<body>
+  <h1>Case review <span id="cid" class="pill"></span></h1>
+  <p id="status" class="muted">Chờ dữ liệu từ host…</p>
+
+  <section><h2>Kết luận</h2><div id="assessment" class="muted">—</div></section>
+  <section><h2>Hoàn tiền</h2><div id="refund" class="muted">—</div></section>
+  <section><h2>Trách nhiệm</h2><div id="parties" class="muted">—</div></section>
+  <section><h2>Xung đột nguồn</h2><div id="conflicts" class="muted">—</div></section>
+  <section><h2>Timeline trace</h2><table id="timeline"><tbody></tbody></table></section>
+  <section><h2>Evidence refs</h2><table id="refs"><tbody></tbody></table></section>
+  <section><h2>Đánh dấu</h2>
+    <div id="flag-row">
+      <input id="reason" value="NEEDS_MANUAL_CHECK" aria-label="reason code">
+      <button id="flag">Flag case</button>
+      <span id="flag-result" class="muted"></span>
+    </div>
+  </section>
+
+<script>
+(() => {
+  const el = (id) => document.getElementById(id);
+  const text = (id, value) => { el(id).textContent = value; };
+  const request = (id, method, params) => window.parent.postMessage(
+    { jsonrpc: "2.0", id, method, params }, "*");
+
+  function row(parent, cells) {
+    const tr = document.createElement("tr");
+    for (const value of cells) {
+      const td = document.createElement("td");
+      td.textContent = value == null ? "—" : String(value);
+      if (String(value).includes("KHÔNG liên kết")) td.className = "orphan";
+      tr.appendChild(td);
+    }
+    parent.appendChild(tr);
+  }
+
+  function render(data) {
+    const a = data.assessment || {};
+    text("cid", data.case_id || "");
+    text("assessment", `${a.primary_issue || "?"} · ${a.case_status || "?"} · confidence ${a.confidence}`);
+    const fr = data.financial_resolution || {};
+    text("refund", `${fr.recommended_refund_brl} ${fr.currency || ""} · ${(fr.refund_lines || []).length} dòng`);
+    text("parties", (data.responsible_parties || [])
+      .map((p) => `${p.party_type}:${p.party_id || "-"}`).join(", ") || "—");
+    text("conflicts", (data.data_conflicts || [])
+      .map((c) => `${c.field} → ${c.selected_source} (${c.resolution_code})`).join("; ") || "không có");
+
+    const tl = el("timeline").querySelector("tbody");
+    tl.textContent = "";
+    for (const e of data.timeline || []) row(tl, [e.actor, e.event_type, e.decision_code, e.occurred_at]);
+
+    const rf = el("refs").querySelector("tbody");
+    rf.textContent = "";
+    for (const r of data.evidence_refs || []) row(rf, [r.evidence_ref, r.consumed_by || "KHÔNG liên kết"]);
+
+    text("status", (data.orphan_evidence_refs || []).length
+      ? `Cảnh báo: ${data.orphan_evidence_refs.length} ref không có tool_result_consumed`
+      : "Tất cả evidence ref đều được trích dẫn.");
+    el("status").className = (data.orphan_evidence_refs || []).length ? "orphan" : "ok";
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data || {};
+    if (msg.method === "ui/notifications/tool-result") {
+      const sc = (msg.params && msg.params.structuredContent) || (msg.params && msg.params.toolResult && msg.params.toolResult.structuredContent);
+      if (sc) render(sc);
+    }
+  });
+
+  request("init", "ui/initialize", { appCapabilities: {}, protocolVersion: "2026-01-26" });
+  request(undefined, "ui/notifications/initialized", {});
+  new ResizeObserver(() => request(undefined, "ui/notifications/size-changed",
+    { width: document.body.scrollWidth, height: document.body.scrollHeight })).observe(document.body);
+
+  el("flag").addEventListener("click", () => {
+    const caseId = el("cid").textContent;
+    const reason = el("reason").value.trim();
+    request(Date.now(), "tools/call", { name: "flag_case", arguments: { case_id: caseId, reason_code: reason } });
+    text("flag-result", `Đã gửi flag ${caseId} / ${reason}`);
+  });
+})();
+</script>
+</body>
+</html>
